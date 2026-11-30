@@ -1,0 +1,5 @@
+PASS: KW identity accepts LAA/header changes without hashes and rejects unrelated, malformed, DLL and non-x86 hosts.
+PASS: default and custom factors; malformed, nonfinite, underflow and shrinking-range values fall back to defaults.
+Camera limits 130.000..425.000 expanded to 65.000..850.000; request 800.000
+PASS: actual engine setter, expanded bounds, native locks, map-specific limits, restoration, no compounding, nested calls, refresh ownership; LAA/header changes accepted and wrong instructions refused. No game launched.
+PASS: DirectSound exports and ordinals, system audio forwarding, unrelated-host rejection and optional DirectInput proxy coexistence. No audio playback, capture or game launch.

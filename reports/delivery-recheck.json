@@ -1,0 +1,12 @@
+{
+  "passed": true,
+  "private_repository": true,
+  "release_url": "https://github.com/VFacure/CNC3-KW_Zoom_LimitRemover/releases/tag/v1.0.0",
+  "zip_digest": "sha256:d9cdb97da6503e78a1406fc4d2389e11521fa23d1479bf51c44a74ebda6cdd66",
+  "deployed_dll_matches_build": {
+    "C:\\Users\\Vinicius Facure\\Desktop\\Projetos\\Zoom_LimitRemover_KW\\build\\dsound.dll": "0f9a12fea5d67d3c6760ee843f4a0a5d424b389cc75ef433666028086a03e578",
+    "D:\\SteamLibrary\\steamapps\\common\\Command and Conquer 3 - Kane's Wrath\\RetailExe\\1.2\\dsound.dll": "0f9a12fea5d67d3c6760ee843f4a0a5d424b389cc75ef433666028086a03e578"
+  },
+  "live_nonzero_rotation_verified": null,
+  "checked_at": "2026-10-25T12:17:11.572828-03:00"
+}

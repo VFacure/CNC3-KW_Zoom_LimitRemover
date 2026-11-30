@@ -1,0 +1,18 @@
+{
+  "target": "Kanes Wrath 1.2",
+  "version": "1.0.0",
+  "status": "released_stable",
+  "offline_checks_passed": 4,
+  "dll_sha256": "0f9a12fea5d67d3c6760ee843f4a0a5d424b389cc75ef433666028086a03e578",
+  "zip_sha256": "d9cdb97da6503e78a1406fc4d2389e11521fa23d1479bf51c44a74ebda6cdd66",
+  "deployed_to": "D:\\SteamLibrary\\steamapps\\common\\Command and Conquer 3 - Kane's Wrath\\RetailExe\\1.2\\dsound.dll",
+  "games_launched": true,
+  "live_tested": true,
+  "tw_projects_modified": false,
+  "deployed_at": "2026-10-24T14:53:42.276732-03:00",
+  "live_evidence": "LIVE_VALIDATION.md",
+  "full_gameplay_acceptance_claimed": false,
+  "extended_zoom_visually_confirmed": true,
+  "release": "https://github.com/VFacure/CNC3-KW_Zoom_LimitRemover/releases/tag/v1.0.0",
+  "owner_played": true
+}
