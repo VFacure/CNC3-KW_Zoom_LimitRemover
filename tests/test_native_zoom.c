@@ -30,6 +30,7 @@ void zlr_log(const char *format, ...) {
 #define CHECK(x) do { if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 
 int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     CHECK(argc == 2);
     FILE *file = fopen(argv[1], "rb"); CHECK(file != NULL);
     CHECK(fseek(file, 0, SEEK_END) == 0);
@@ -40,7 +41,7 @@ int main(int argc, char **argv) {
     IMAGE_DOS_HEADER *dos = (void *)raw; CHECK(dos->e_magic == IMAGE_DOS_SIGNATURE);
     IMAGE_NT_HEADERS32 *nt = (void *)(raw + dos->e_lfanew);
     CHECK(nt->Signature == IMAGE_NT_SIGNATURE && nt->FileHeader.Machine == IMAGE_FILE_MACHINE_I386);
-    SIZE_T image_size = nt->OptionalHeader.SizeOfImage; CHECK(image_size >= 0x806124);
+    SIZE_T image_size = nt->OptionalHeader.SizeOfImage; CHECK(image_size >= 0x400000);
     BYTE *image = VirtualAlloc(NULL, image_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); CHECK(image != NULL);
     memcpy(image, raw, nt->OptionalHeader.SizeOfHeaders);
     IMAGE_SECTION_HEADER *section = IMAGE_FIRST_SECTION(nt);
@@ -51,16 +52,20 @@ int main(int argc, char **argv) {
     }
     free(raw);
 
-    /* Relocate only the pointers inspected by the binder; the image is never executed. */
-    BYTE *native = image + 0x9b5d5;
-    *(uintptr_t *)(native + 1) = (uintptr_t)(image + 0x806120);
-    uintptr_t *attributes = (void *)(image + 0x61b334);
-    attributes[0] = (uintptr_t)(image + 0x2bc456);
-    attributes[1] = (uintptr_t)(image + 0x2be25b);
-    *(uintptr_t *)(image + 0x61d2fc + 0x110) = (uintptr_t)native;
+    /* The image is mapped where the test can put it and never relocated: the binder finds the
+       sites by their instructions and follows stored addresses relative to the preferred base. */
     void *resolved; uintptr_t resolved_attributes;
     CHECK(zlr_bind_image(image, &resolved, &resolved_attributes));
-    CHECK(resolved == native && resolved_attributes == (uintptr_t)attributes);
+    BYTE *native = resolved;
+    IMAGE_NT_HEADERS32 *headers = (void *)(image + ((IMAGE_DOS_HEADER *)image)->e_lfanew);
+    uintptr_t setter_rva = (uintptr_t)(native - image);
+    uintptr_t attributes_rva = resolved_attributes - headers->OptionalHeader.ImageBase;
+    DWORD stamp = headers->FileHeader.TimeDateStamp;
+    printf("%s: build stamp %08lx, camera setter at RVA %#lx, attribute vtable at RVA %#lx\n",
+           argv[1], (unsigned long)stamp, (unsigned long)setter_rva, (unsigned long)attributes_rva);
+    /* Known builds: Kane's Wrath 1.2 (2012) and the 2025 update (1.3). */
+    if (stamp == 0x501830d8) CHECK(setter_rva == 0x9b5d5 && attributes_rva == 0x61b334);
+    if (stamp == 0x67b64c7c) CHECK(setter_rva == 0x3e71f3 && attributes_rva == 0x6a5f8c);
     IMAGE_NT_HEADERS32 *mapped_nt = (void *)(image + ((IMAGE_DOS_HEADER *)image)->e_lfanew);
     mapped_nt->FileHeader.Characteristics |= IMAGE_FILE_LARGE_ADDRESS_AWARE;
     mapped_nt->FileHeader.TimeDateStamp ^= 0x12345678;
@@ -78,6 +83,12 @@ int main(int argc, char **argv) {
     *(uint32_t *)(code + 0xf8) = (uint32_t)(uintptr_t)&update - (uint32_t)(uintptr_t)(code + 0xfc);
     FlushInstructionCache(GetCurrentProcess(), code, 0x102);
     entry = (Setter)(void *)code;
+    /* A second copy of the setter in the code section makes the match ambiguous: refuse. */
+    BYTE *spare = native > image + 0x2000 ? native - 0x1000 : native + 0x1000;
+    BYTE saved[0x102]; memcpy(saved, spare, sizeof(saved)); memcpy(spare, native, sizeof(saved));
+    CHECK(!zlr_bind_image(image, &resolved, &resolved_attributes));
+    memcpy(spare, saved, sizeof(saved));
+    CHECK(zlr_bind_image(image, &resolved, &resolved_attributes) && resolved == native);
     BYTE *view = calloc(1, 0x2500); CHECK(view != NULL);
     uintptr_t table[] = {(uintptr_t)&minimum, (uintptr_t)&maximum};
     *(uintptr_t *)(view + 0x24b8) = (uintptr_t)table;

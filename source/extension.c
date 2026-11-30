@@ -7,10 +7,10 @@ DWORD WINAPI ZLR_Initialize(void *reserved) {
     (void)reserved;
     if (InterlockedCompareExchange(&state, 1, 0)) return (DWORD)state;
     if (!zlr_executable_verified()) { state = 3; return 3; }
-    zlr_log("Zoom Limit Remover KW 1.0.0 initializing (PID %lu); no executable hash requirement", GetCurrentProcessId());
+    zlr_log("Zoom Limit Remover KW 1.1.0 initializing (PID %lu); no executable hash requirement", GetCurrentProcessId());
     void *setter; uintptr_t attributes;
     if (!zlr_bind(&setter, &attributes)) {
-        zlr_log("Camera instruction/layout checks did not match; audio forwarding stays active");
+        zlr_log("Camera code not found in this engine build (Kane's Wrath 1.2 and 1.3 are supported); zoom is unchanged and audio forwarding stays active");
         state = 3; return 3;
     }
     HMODULE pinned;

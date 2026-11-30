@@ -11,6 +11,10 @@ $hash = (Get-FileHash -LiteralPath $dll).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText((Join-Path $out 'SHA256SUMS.txt'), "$hash  dsound.dll`n", [Text.Encoding]::ASCII)
 $names = @('dsound.dll','README.md','CHANGELOG.md','LICENSE','THIRD-PARTY-NOTICES.txt','Zoom_LimitRemover.ini.example','SHA256SUMS.txt')
 $files = $names | ForEach-Object { Join-Path $out $_ }
-$zip = Join-Path $PSScriptRoot "Zoom_LimitRemover_KW-$version.zip"
+$zip = Join-Path $out "Zoom_LimitRemover_KW-$version.zip"
+Get-ChildItem -LiteralPath $out -Filter 'Zoom_LimitRemover_KW-*.zip' | Remove-Item -Force
 Compress-Archive -LiteralPath $files -DestinationPath $zip -Force
-Get-FileHash -LiteralPath $zip
+$zipHash = (Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()
+# The release's checksums: the download, and the DLL inside it.
+[IO.File]::WriteAllText((Join-Path $out 'SHA256SUMS'), "$zipHash  Zoom_LimitRemover_KW-$version.zip`n$hash  dsound.dll`n", [Text.Encoding]::ASCII)
+Get-Content -LiteralPath (Join-Path $out 'SHA256SUMS')

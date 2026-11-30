@@ -15,44 +15,96 @@ int zlr_memory(const void *address, SIZE_T size, int write) {
     return 1;
 }
 
-/* Match the instructions and object layout being used, not a file digest or PE timestamp. */
+/* Find the camera code by its instructions, not by a file digest, a PE timestamp or a fixed
+   address: the Kane's Wrath builds (1.0 to 1.2, and the 2025 update, 1.3) place the same setter at different
+   addresses. Every match must be unique and pass the structural checks below, or nothing binds. */
+typedef struct { BYTE *start; SIZE_T size; } Range;
+
+static int section(BYTE *base, IMAGE_NT_HEADERS32 *nt, const char *name, Range *out) {
+    IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        if (strncmp((const char *)s[i].Name, name, IMAGE_SIZEOF_SHORT_NAME)) continue;
+        SIZE_T size = s[i].Misc.VirtualSize ? s[i].Misc.VirtualSize : s[i].SizeOfRawData;
+        if (s[i].VirtualAddress + size > nt->OptionalHeader.SizeOfImage) return 0;
+        out->start = base + s[i].VirtualAddress; out->size = size;
+        return zlr_memory(out->start, size, 0);
+    }
+    return 0;
+}
+
+static int inside(const Range *r, const void *p, SIZE_T n) {
+    return (const BYTE *)p >= r->start && n <= r->size &&
+           (SIZE_T)((const BYTE *)p - r->start) <= r->size - n;
+}
+
+/* 0x100 in a mask byte position means "any byte". */
+static int match(const BYTE *at, const unsigned short *pattern, SIZE_T n) {
+    for (SIZE_T i = 0; i < n; i++) if (pattern[i] < 0x100 && at[i] != pattern[i]) return 0;
+    return 1;
+}
+
+#define ANY 0x100
+static const unsigned short setter_head[] = {
+    0xa1,ANY,ANY,ANY,ANY, 0x53,0x33,0xdb,0x38,0x98,0xcc,0,0,0,0x56,0x8b,0xf1};
+static const BYTE clamp[] = {
+    0x57,0x8d,0xbe,0xb8,0x24,0,0,0x8b,0x07,0x8b,0xcf,0xff,0x10,
+    0xd9,0x46,0x40,0xd9,0xc9,0xdf,0xf1,0xdd,0xd8,0x76,0x09,
+    0x8b,0x07,0x8b,0xcf,0xff,0x10,0xd9,0x5e,0x40,
+    0x8b,0x07,0x8b,0xcf,0xff,0x50,0x04,0xd9,0x46,0x40,
+    0xdf,0xf1,0xdd,0xd8,0x76,0x0a,0x8b,0x07,0x8b,0xcf,0xff,0x50,0x04,0xd9,0x5e,0x40,0x5f
+};
+static const BYTE get_min[] = {0xd9,0x41,0x04,0xc3};
+static const BYTE get_max[] = {0xd9,0x41,0x08,0xc3};
+#define SETTER_SIZE 0x102
+#define CLAMP_AT 0x95
+#define VIEW_SLOT 0x110
+
+/* `delta` turns an absolute address stored in the image into a pointer: 0 in the game, where
+   the engine is loaded at its preferred base; the image's offset when a test maps the file. */
 int zlr_bind_image(BYTE *base, void **setter, uintptr_t *attributes_vtable) {
     if (!zlr_memory(base, 4096, 0)) return 0;
     IMAGE_DOS_HEADER *dos = (void *)base;
     if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 64 || dos->e_lfanew > 2048) return 0;
     IMAGE_NT_HEADERS32 *nt = (void *)(base + dos->e_lfanew);
     if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
-        nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC ||
-        nt->OptionalHeader.SizeOfImage < 0x806124) return 0;
+        nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC) return 0;
+    uintptr_t delta = (uintptr_t)base - nt->OptionalHeader.ImageBase;
+    Range text, rdata, data;
+    if (!section(base, nt, ".text", &text) || !section(base, nt, ".rdata", &rdata) ||
+        !section(base, nt, ".data", &data)) return 0;
 
-    BYTE *fn = base + 0x9b5d5;
-    static const BYTE prefix[] = {0x53,0x33,0xdb,0x38,0x98,0xcc,0,0,0,0x56,0x8b,0xf1};
-    static const BYTE clamp[] = {
-        0x57,0x8d,0xbe,0xb8,0x24,0,0,0x8b,0x07,0x8b,0xcf,0xff,0x10,
-        0xd9,0x46,0x40,0xd9,0xc9,0xdf,0xf1,0xdd,0xd8,0x76,0x09,
-        0x8b,0x07,0x8b,0xcf,0xff,0x10,0xd9,0x5e,0x40,
-        0x8b,0x07,0x8b,0xcf,0xff,0x50,0x04,0xd9,0x46,0x40,
-        0xdf,0xf1,0xdd,0xd8,0x76,0x0a,0x8b,0x07,0x8b,0xcf,0xff,0x50,0x04,0xd9,0x5e,0x40,0x5f
-    };
-    static const BYTE get_min[] = {0xd9,0x41,0x04,0xc3};
-    static const BYTE get_max[] = {0xd9,0x41,0x08,0xc3};
+    /* The setter: its head and its clamp of the height against the attribute limits. */
+    BYTE *fn = NULL;
+    for (BYTE *p = text.start; p + SETTER_SIZE <= text.start + text.size; p++) {
+        if (*p != 0xa1 || !match(p, setter_head, sizeof(setter_head) / sizeof(*setter_head)) ||
+            memcmp(p + CLAMP_AT, clamp, sizeof(clamp))) continue;
+        if (fn) return 0; /* ambiguous */
+        fn = p;
+    }
+    if (!fn) return 0;
     uintptr_t global;
-    if (!zlr_memory(fn, 0x100, 0) || fn[0] != 0xa1) return 0;
     memcpy(&global, fn + 1, 4);
-    if (global != (uintptr_t)(base + 0x806120) || memcmp(fn + 5, prefix, sizeof(prefix)) ||
-        memcmp(fn + 0x95, clamp, sizeof(clamp))) return 0;
-    uintptr_t *vt = (void *)(base + 0x61b334);
-    if (!zlr_memory(vt, 8, 0) || vt[0] != (uintptr_t)(base + 0x2bc456) ||
-        vt[1] != (uintptr_t)(base + 0x2be25b)) return 0;
-    if (memcmp((void *)vt[0], get_min, sizeof(get_min)) ||
-        memcmp((void *)vt[1], get_max, sizeof(get_max))) return 0;
-    if (*(uintptr_t *)(base + 0x61d2fc + 0x110) != (uintptr_t)fn) return 0;
+    if (!inside(&data, (BYTE *)(global + delta), 4)) return 0;
     int32_t displacement;
     memcpy(&displacement, fn + 0xf8, 4);
-    if (fn[0xf7] != 0xe8 || fn + 0xfc + displacement != base + 0x9a2e9 ||
+    if (fn[0xf7] != 0xe8 || !inside(&text, fn + 0xfc + displacement, 1) ||
         fn[0xfc] != 0x5e || fn[0xfd] != 0x5b || fn[0xfe] != 0xc2) return 0;
+
+    /* The camera's vtable holds the setter; the attribute object's vtable starts with the
+       minimum and maximum getters. Both live in .rdata, and the attribute table must be unique. */
+    uintptr_t want = (uintptr_t)fn - delta, *vt = NULL;
+    int in_view = 0;
+    for (uintptr_t *p = (uintptr_t *)rdata.start; (BYTE *)(p + 2) <= rdata.start + rdata.size; p++) {
+        if (*p == want && (BYTE *)p - VIEW_SLOT >= rdata.start) in_view = 1;
+        BYTE *a = (BYTE *)(p[0] + delta), *b = (BYTE *)(p[1] + delta);
+        if (!inside(&text, a, sizeof(get_min)) || !inside(&text, b, sizeof(get_max)) ||
+            memcmp(a, get_min, sizeof(get_min)) || memcmp(b, get_max, sizeof(get_max))) continue;
+        if (vt) return 0; /* ambiguous */
+        vt = p;
+    }
+    if (!in_view || !vt) return 0;
     *setter = fn;
-    *attributes_vtable = (uintptr_t)vt;
+    *attributes_vtable = (uintptr_t)vt - delta;
     return 1;
 }
 
